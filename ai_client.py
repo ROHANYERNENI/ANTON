@@ -4,6 +4,8 @@ import urllib.request
 import urllib.error
 import urllib.parse
 import time
+import subprocess
+import shutil
 
 import keyring
 
@@ -83,8 +85,42 @@ def generate_text(config, prompt):
         raise RuntimeError("No AI model is configured.")
 
     api_key = None
+    if provider == "apple_fm":
 
-    if provider != "ollama":
+        if not shutil.which("fm"):
+             raise RuntimeError(
+                "Apple Foundation Models CLI (fm) was not found."
+        )
+
+    try:
+        result = subprocess.run(
+            [
+                "fm",
+                "respond",
+                "--model",
+                "system",
+                "--no-stream",
+                prompt
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180
+        )
+
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            "Apple Foundation Models took too long to respond."
+        )
+
+    if result.returncode != 0:
+        raise RuntimeError(
+            result.stderr.strip()
+            or result.stdout.strip()
+            or "Apple Foundation Models request failed."
+        )
+
+    return result.stdout.strip()
+    if provider not in ("ollama", "apple_fm"):
         api_key = keyring.get_password("anton", provider)
 
         if not api_key:

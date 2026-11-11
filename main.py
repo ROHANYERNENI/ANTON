@@ -7,7 +7,7 @@ from ai_setup import configure_ai
 from ai_setup import ai_configuration_menu
 from git_setup import git_configuration_menu
 from analyze import analyze_project
-from documentation import generate_documentation
+from documentation_engine import generate_documentation
 from settings_help import settings_help_menu
 
 def main():
