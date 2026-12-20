@@ -1,67 +1,64 @@
+"""Build a bounded AI prompt context from scanner results."""
 
 from pathlib import Path
 
 
 MAX_CONTEXT_SIZE = 120_000
+_MAX_TREE_SIZE = 20_000
 
 
-def build_project_context(project_path, scan_results):
+def build_project_context(project_path, scan_results, max_size=MAX_CONTEXT_SIZE):
+    """Return repository context text of at most ~*max_size* characters.
 
-    project_path = Path(project_path).resolve()
+    The absolute project path is deliberately not included: it is not
+    useful to the model and would leak local filesystem details to
+    whichever provider is configured.
+    """
+    project_path = Path(project_path)
 
-    context = []
+    header = [
+        "# REPOSITORY INFORMATION",
+        f"Project name: {project_path.name}",
+        f"Total source files: {scan_results['total_files']}",
+        f"Total source lines: {scan_results['total_lines']}",
+        "",
+        "# PROGRAMMING LANGUAGES",
+    ]
+    languages = scan_results.get("languages") or {}
+    if hasattr(languages, "most_common"):
+        language_items = languages.most_common()
+    else:
+        language_items = sorted(languages.items())
+    header.extend(f"{language}: {count} files" for language, count in language_items)
+    header.extend(["", "# PROJECT STRUCTURE"])
 
-    context.append("# REPOSITORY INFORMATION")
+    tree_lines = []
+    tree_size = 0
+    tree = scan_results.get("project_tree", [])
+    for file_path in tree:
+        if tree_size + len(file_path) + 1 > _MAX_TREE_SIZE:
+            tree_lines.append(
+                f"[Project tree truncated: {len(tree) - len(tree_lines)} "
+                "more files not listed.]"
+            )
+            break
+        tree_lines.append(file_path)
+        tree_size += len(file_path) + 1
 
-    context.append(f"Project name: {project_path.name}")
-    context.append(f"Project location: {project_path}")
+    context = "\n".join(header + tree_lines + ["", "# SOURCE CODE AND CONFIGURATION"])
+    remaining = max_size - len(context)
 
-    context.append(
-        f"Total source files: {scan_results['total_files']}"
-    )
-
-    context.append(
-        f"Total source lines: {scan_results['total_lines']}"
-    )
-
-    context.append("\n# PROGRAMMING LANGUAGES")
-
-    for language, count in scan_results["languages"].most_common():
-        context.append(f"{language}: {count} files")
-
-    context.append("\n# PROJECT STRUCTURE")
-
-    for file_path in scan_results["project_tree"]:
-        context.append(file_path)
-
-    context.append("\n# SOURCE CODE AND CONFIGURATION")
-
-    remaining_size = MAX_CONTEXT_SIZE
-
-    for file in scan_results["context_files"]:
-
-        file_path = file["path"]
-        content = file["content"]
-
-        section = (
-            f"\n## FILE: {file_path}\n"
-            f"```text\n{content}\n```\n"
-        )
-
-        if len(section) > remaining_size:
-
-            if remaining_size <= 0:
-                break
-
-            context.append(
-                f"\n## FILE: {file_path}\n"
+    for file in scan_results.get("context_files", []):
+        section = f"\n\n## FILE: {file['path']}\n```text\n{file['content']}\n```"
+        if len(section) > remaining:
+            note = (
+                f"\n\n## FILE: {file['path']}\n"
                 "[File omitted because the context limit was reached.]"
             )
-
+            if len(note) <= remaining:
+                context += note
             break
+        context += section
+        remaining -= len(section)
 
-        context.append(section)
-        remaining_size -= len(section)
-
-    return "\n".join(context)
-
+    return context

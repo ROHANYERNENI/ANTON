@@ -13,9 +13,17 @@ workspace/
 # Environment variables and secrets
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 
 # IDE
 .idea/
 .vscode/
+# Test / build artifacts
+.pytest_cache/
+htmlcov/
+.coverage
+*.egg-info/
+dist/
+build/

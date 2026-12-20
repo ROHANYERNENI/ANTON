@@ -1,0 +1,7 @@
+# ANTON runtime dependencies (Python 3.10+).
+# External tools are NOT Python packages: Ollama, the macOS `fm` CLI
+# (Apple Foundation Models), Git, and the GitHub CLI (`gh`) are installed
+# separately -- see README.md.
+rich>=13.0
+questionary>=2.0
+keyring>=24.0
