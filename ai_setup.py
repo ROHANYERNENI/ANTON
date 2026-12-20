@@ -1,13 +1,14 @@
-from curses import flash
 import json
+import shutil
 import urllib.request
 import urllib.error
 import urllib.parse
 
 import questionary
-import keyring
 
+import credentials
 from rich.console import Console
+from rich.markup import escape
 
 
 console = Console()
@@ -36,8 +37,16 @@ PROVIDERS = {
     "Anthropic": {
         "id": "anthropic",
         "default_url": "https://api.anthropic.com"
+    },
+
+    "Apple Foundation Models (macOS)": {
+        "id": "apple_fm",
+        "default_url": ""
     }
 }
+
+# Providers that run locally and need no API key.
+LOCAL_PROVIDERS = ("ollama", "apple_fm")
 
 
 # -----------------------------------------
@@ -62,9 +71,22 @@ def make_request(url, headers=None):
 
 def test_connection(provider, base_url, api_key=None):
 
+    base_url = (base_url or "").rstrip("/")
+
     try:
 
-        if provider == "ollama":
+        if provider == "apple_fm":
+
+            if not shutil.which("fm"):
+                return False, (
+                    "Apple Foundation Models CLI (`fm`) was not found. "
+                    "It requires macOS with Apple Intelligence / "
+                    "Foundation Models support."
+                )
+
+            return True, []
+
+        elif provider == "ollama":
 
             response = make_request(
                 f"{base_url}/api/tags"
@@ -77,7 +99,7 @@ def test_connection(provider, base_url, api_key=None):
         elif provider == "openai":
 
             response = make_request(
-                "https://api.openai.com/v1/models",
+                f"{base_url or 'https://api.openai.com'}/v1/models",
                 {
                     "Authorization": f"Bearer {api_key}"
                 }
@@ -87,20 +109,20 @@ def test_connection(provider, base_url, api_key=None):
 
         elif provider == "gemini":
 
-            url = (
-                "https://generativelanguage.googleapis.com/"
-                "v1beta/models?"
-                + urllib.parse.urlencode({"key": api_key})
+            # Key goes in a header, not the URL, so it cannot leak
+            # into logs or error messages.
+            response = make_request(
+                f"{base_url or 'https://generativelanguage.googleapis.com'}"
+                "/v1beta/models",
+                {"x-goog-api-key": api_key},
             )
-
-            response = make_request(url)
 
             return True, response.get("models", [])
 
         elif provider == "anthropic":
 
             response = make_request(
-                "https://api.anthropic.com/v1/models",
+                f"{base_url or 'https://api.anthropic.com'}/v1/models",
                 {
                     "x-api-key": api_key,
                     "anthropic-version": "2023-06-01"
@@ -129,6 +151,9 @@ def test_connection(provider, base_url, api_key=None):
 
 def select_model(provider, models):
 
+    if provider == "apple_fm":
+        return "system"
+
     if provider == "ollama":
 
         if not models:
@@ -136,13 +161,20 @@ def select_model(provider, models):
                 "\n[yellow]No local models found.[/yellow]"
             )
             console.print(
-                "Install one using: ollama pull llama3.2"
+                "Install one using: ollama pull deepseek-coder:6.7b"
             )
             return None
 
-        model_names = [
+        model_names = list(dict.fromkeys(
             model["name"] for model in models
-        ]
+            if isinstance(model, dict) and model.get("name")
+        ))
+
+        if not model_names:
+            console.print(
+                "\n[yellow]Ollama returned no usable model names.[/yellow]"
+            )
+            return None
 
         return questionary.select(
             "Select your local model:",
@@ -193,7 +225,10 @@ def configure_ai(config):
 
     api_key = None
 
-    if provider == "ollama":
+    if provider == "apple_fm":
+        pass  # on-device system model: no address, no API key
+
+    elif provider == "ollama":
 
         base_url = questionary.text(
             "Enter your Ollama server address:",
@@ -209,12 +244,25 @@ def configure_ai(config):
     else:
 
         api_key = questionary.password(
-            f"Enter your {selected_provider} API key:",
+            f"Enter your {selected_provider} API key "
+            "(leave blank to use an environment variable):",
             qmark=""
         ).ask()
 
+        if api_key is None:
+            return False
+
+        api_key = api_key.strip()
+
         if not api_key:
-            console.print("\n[red]API key cannot be empty.[/red]")
+            api_key = credentials.env_ai_api_key(provider)
+
+        if not api_key:
+            env_names = " or ".join(credentials.AI_ENV_VARS.get(provider, ()))
+            console.print(
+                "\n[red]API key cannot be empty. Enter one, or set "
+                f"the {env_names} environment variable.[/red]"
+            )
             return False
 
     # STEP 3: Verify connection
@@ -230,7 +278,7 @@ def configure_ai(config):
     if not connected:
 
         console.print(
-            f"\n[bold red]Connection failed:[/bold red] {result}"
+            f"\n[bold red]Connection failed:[/bold red] {escape(str(result))}"
         )
 
         return False
@@ -248,19 +296,15 @@ def configure_ai(config):
 
     # STEP 5: Save credentials securely
 
-    if api_key:
+    if api_key and api_key != credentials.env_ai_api_key(provider):
 
         try:
-            keyring.set_password(
-                "anton",
-                provider,
-                api_key
-            )
+            credentials.set_ai_api_key(provider, api_key)
 
-        except Exception as error:
+        except credentials.CredentialError as error:
 
             console.print(
-                f"\n[red]Could not save API key: {error}[/red]"
+                f"\n[red]{escape(str(error))}[/red]"
             )
 
             return False
@@ -274,8 +318,8 @@ def configure_ai(config):
 
     console.print("\n[bold green]AI configuration saved.[/bold green]")
 
-    console.print(f"Provider: {provider}")
-    console.print(f"Model: {model}")
+    console.print(f"Provider: {escape(str(provider))}")
+    console.print(f"Model: {escape(str(model))}")
 
     return True
 
@@ -294,8 +338,8 @@ def manage_current_ai(config):
         return False
 
     console.print("\n[bold]CURRENT AI CONNECTION[/bold]")
-    console.print(f"Provider: {provider}")
-    console.print(f"Model: {model or 'Not specified'}")
+    console.print(f"Provider: {escape(str(provider))}")
+    console.print(f"Model: {escape(str(model or 'Not specified'))}")
 
     while True:
 
@@ -316,11 +360,8 @@ def manage_current_ai(config):
 
             api_key = None
 
-            if provider != "ollama":
-                api_key = keyring.get_password(
-                    "anton",
-                    provider
-                )
+            if provider not in LOCAL_PROVIDERS:
+                api_key = credentials.get_ai_api_key(provider)
 
             console.print("\n[dim]Testing connection...[/dim]")
 
@@ -336,7 +377,7 @@ def manage_current_ai(config):
                 )
             else:
                 console.print(
-                    f"\n[bold red]Connection failed: {result}[/bold red]"
+                    f"\n[bold red]Connection failed: {escape(str(result))}[/bold red]"
                 )
 
         elif choice == "Delete Current AI":
@@ -352,22 +393,8 @@ def manage_current_ai(config):
 
             # Delete saved API key from Keychain
 
-            if provider != "ollama":
-
-                try:
-                    keyring.delete_password(
-                        "anton",
-                        provider
-                    )
-
-                except keyring.errors.PasswordDeleteError:
-                    pass
-
-                except Exception as error:
-                    console.print(
-                        f"\n[red]Could not delete API key: {error}[/red]"
-                    )
-                    continue
+            if provider not in LOCAL_PROVIDERS:
+                credentials.delete_ai_api_key(provider)
 
             # Remove AI configuration
 

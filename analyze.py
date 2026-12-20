@@ -1,14 +1,30 @@
 
 import os
+import re
 import subprocess
 from pathlib import Path
 from collections import Counter
 
-from rich.console import Console
-from rich.panel import Panel
-from rich.table import Table
+try:
+    from rich.console import Console
+    from rich.markup import escape
+    from rich.panel import Panel
+    from rich.table import Table
 
-console = Console()
+    console = Console()
+except ImportError:  # rich is declared, but analyze should still work
+    Console = Panel = Table = None
+    console = None
+
+    def escape(text):
+        return str(text)
+
+def _print(message):
+    if console is not None:
+        console.print(message)
+    else:
+        print(re.sub(r"\[/?[a-zA-Z0-9_ #]+\]", "", message))
+
 
 IGNORED_DIRECTORIES = {
     ".git",
@@ -35,7 +51,11 @@ LANGUAGES = {
     ".css": "CSS",
     ".c": "C",
     ".cpp": "C++",
+    ".cc": "C++",
+    ".cxx": "C++",
+    ".hpp": "C++",
     ".h": "C/C++ Header",
+    ".kt": "Kotlin",
     ".swift": "Swift",
     ".go": "Go",
     ".rs": "Rust",
@@ -46,11 +66,15 @@ LANGUAGES = {
 
 
 def get_git_information(project_path):
-    result = subprocess.run(
-        ["git", "-C", str(project_path), "status", "--short", "--branch"],
-        capture_output=True,
-        text=True
-    )
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(project_path), "status", "--short", "--branch"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "Git information unavailable (is Git installed?)." 
 
     if result.returncode != 0:
         return "Git information unavailable."
@@ -110,35 +134,43 @@ def scan_project(project_path):
     }
 
 
-def analyze_project(config):
-    console.print("\n[bold]ANTON PROJECT ANALYSIS[/bold]\n")
+def analyze_project(config, project_path=None):
+    _print("\n[bold]ANTON PROJECT ANALYSIS[/bold]\n")
 
-    repository_path = config.get("git_local_path")
+    repository_path = project_path or (config or {}).get("git_local_path")
 
     if not repository_path:
-        console.print(
-            "[yellow]No project is connected. "
-            "Connect a Git repository first.[/yellow]"
-        )
-        return
+        _print("[yellow]No project is connected. "
+               "Connect a Git repository first, or run "
+               "`anton analyze <path>`.[/yellow]")
+        return None
 
     project_path = Path(repository_path).expanduser()
 
     if not project_path.is_dir():
-        console.print("[red]Project directory does not exist.[/red]")
-        return
+        _print(f"[red]Project directory does not exist: "
+               f"{escape(str(project_path))}[/red]")
+        return None
 
     project_path = project_path.resolve()
-
-    console.print(f"[dim]Inspecting: {project_path}[/dim]")
-    console.print("[dim]Reading project structure and source files...[/dim]\n")
-
     results = scan_project(project_path)
+
+    if console is None:
+        print(f"Project: {project_path.name} ({project_path})")
+        print(f"Source files: {results['total_files']}")
+        print(f"Lines of code: {results['total_lines']}")
+        for language, count in results["languages"].most_common():
+            print(f"  {language}: {count} files")
+        print(get_git_information(project_path))
+        return results
+
+    console.print(f"[dim]Inspecting: {escape(str(project_path))}[/dim]")
+    console.print("[dim]Reading project structure and source files...[/dim]\n")
 
     console.print(
         Panel(
-            f"[bold]{project_path.name}[/bold]\n"
-            f"Location: {project_path}\n"
+            f"[bold]{escape(project_path.name)}[/bold]\n"
+            f"Location: {escape(str(project_path))}\n"
             f"Source files: {results['total_files']}\n"
             f"Lines of code: {results['total_lines']}",
             title="PROJECT OVERVIEW",
@@ -159,16 +191,17 @@ def analyze_project(config):
     structure_table.add_column("Top-level files and folders")
 
     for item in sorted(results["top_level_items"]):
-        structure_table.add_row(item)
+        structure_table.add_row(escape(item))
 
     console.print(structure_table)
 
     console.print(
         Panel(
-            get_git_information(project_path),
+            escape(get_git_information(project_path)),
             title="GIT STATUS",
             border_style="green"
         )
     )
 
     console.print("\n[bold green]Project scan completed.[/bold green]")
+    return results

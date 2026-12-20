@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anton"
+version = "1.0.0"
+description = "ANTON: a local-first AI assistant for understanding code repositories and generating documentation"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rich>=13.0",
+    "questionary>=2.0",
+    "keyring>=24.0",
+]
+
+[project.scripts]
+anton = "main:main"
+
+# ANTON uses a flat module layout (main.py, ai_client.py, ...) plus the
+# documentation package. Installing the project provides the `anton`
+# command; running `python main.py` from a clone works without installing.
+[tool.setuptools]
+py-modules = [
+    "main",
+    "ui",
+    "ai_client",
+    "ai_setup",
+    "analyze",
+    "credentials",
+    "documentation_engine",
+    "git_setup",
+    "settings_help",
+]
+packages = ["documentation"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

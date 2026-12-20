@@ -1,9 +1,8 @@
 
-from pathlib import Path
-
 import questionary
 from rich.console import Console
 from rich.panel import Panel
+from rich.markup import escape
 from rich.table import Table
 
 
@@ -13,7 +12,10 @@ console = Console()
 def pause():
     """Wait for the user before returning to the menu."""
 
-    input("\nPress Enter to continue...")
+    try:
+        input("\nPress Enter to continue...")
+    except (EOFError, KeyboardInterrupt):
+        print()
 
 
 def display_profile_settings(config, save_config):
@@ -26,7 +28,7 @@ def display_profile_settings(config, save_config):
     current_username = config.get("username", "User")
 
     console.print(
-        f"Current username: [bold]{current_username}[/bold]\n"
+        f"Current username: [bold]{escape(str(current_username))}[/bold]\n"
     )
 
     choice = questionary.select(
@@ -100,7 +102,7 @@ def display_connection_status(config):
         ai_details = "No AI model selected"
 
     table.add_row("AI Status", ai_status)
-    table.add_row("AI Configuration", ai_details)
+    table.add_row("AI Configuration", escape(str(ai_details)))
 
     # Git configuration
     repository = config.get("git_repository")
@@ -117,12 +119,12 @@ def display_connection_status(config):
         git_details = "No repository selected"
 
     table.add_row("Git Status", git_status)
-    table.add_row("Git Repository", git_details)
+    table.add_row("Git Repository", escape(str(git_details)))
 
     # Profile
     table.add_row(
         "Username",
-        config.get("username", "Not set")
+        escape(str(config.get("username", "Not set")))
     )
 
     # Workspace
@@ -133,7 +135,7 @@ def display_connection_status(config):
     else:
         workspace_details = "Not configured"
 
-    table.add_row("Workspace", workspace_details)
+    table.add_row("Workspace", escape(str(workspace_details)))
 
     console.print(table)
 
@@ -156,8 +158,8 @@ def display_help():
             "Inspect a connected repository, its structure, "
             "programming languages, and Git status.\n\n"
             "[bold]2. Configure AI[/bold]\n"
-            "Connect an AI provider such as Gemini, OpenAI, "
-            "Anthropic, or local Ollama.\n\n"
+            "Connect an AI provider: local Ollama, Apple "
+            "Foundation Models (macOS), OpenAI, Gemini, or Anthropic.\n\n"
             "[bold]3. Connect Git Repository[/bold]\n"
             "Connect a GitHub repository or select a local "
             "Git repository.\n\n"
@@ -198,7 +200,7 @@ def display_help():
     )
 
     console.print(
-        "[dim]Run ANTON using: python3 main.py[/dim]"
+        "[dim]Run ANTON using: anton  (or: python main.py)[/dim]"
     )
 
     pause()

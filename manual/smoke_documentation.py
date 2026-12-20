@@ -1,3 +1,14 @@
+"""Manual smoke script -- NOT an automated test.
+
+Run explicitly, e.g. `python manual/smoke_documentation.py`. It may call a live AI
+provider / read your real ANTON config. Automated tests live in tests/
+and run offline with `pytest`.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import json
 from pathlib import Path
